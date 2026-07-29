@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{TITLE}}</title>
+<style>
+  /* ---------------------------------------------------------------
+     Drafting-plate palette. Ochre marks what changed this step.
+     Red is reserved for invalid state (dangling, freed, UB) so the
+     two accents never compete for meaning.
+     --------------------------------------------------------------- */
+  :root {
+    --paper:  #FBFAF7;
+    --ink:    #16233A;
+    --ink-60: #5A6478;
+    --rule:   #C8CBD4;
+    --changed:#B07D2B;
+    --invalid:#A8362A;
+
+    --mono:  ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+    --serif: ui-serif, "Iowan Old Style", Georgia, "Times New Roman", serif;
+    --sans:  system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    padding: clamp(1.25rem, 4vw, 3.5rem);
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .plate { max-width: 62rem; margin: 0 auto; }
+
+  /* --- header ---------------------------------------------------- */
+  .masthead {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 1.5rem;
+    padding-bottom: .6rem;
+    border-bottom: 1.5px solid var(--ink);
+  }
+  h1 {
+    margin: 0;
+    font-family: var(--sans);
+    font-size: clamp(1rem, 2.4vw, 1.35rem);
+    font-weight: 600;
+    letter-spacing: -.01em;
+  }
+  .plate-no {
+    font-family: var(--mono);
+    font-size: .75rem;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+    color: var(--ink-60);
+    white-space: nowrap;
+  }
+
+  /* --- tick track: steps are discrete, so the progress is too ---- */
+  .ticks { display: flex; gap: 3px; margin: .9rem 0 1.75rem; }
+  .tick {
+    flex: 1;
+    height: 6px;
+    background: var(--rule);
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+  }
+  .tick[aria-current="step"] { background: var(--changed); }
+  .tick.done { background: var(--ink); }
+  .tick:focus-visible { outline: 2px solid var(--changed); outline-offset: 2px; }
+
+  /* --- two-column plate ------------------------------------------ */
+  .panes {
+    display: grid;
+    grid-template-columns: 1.15fr .85fr;
+    gap: 0;
+    border: 1px solid var(--rule);
+  }
+  @media (max-width: 46rem) { .panes { grid-template-columns: 1fr; } }
+
+  .pane { padding: 1.1rem 1.25rem 1.4rem; }
+  .pane + .pane { border-left: 1px solid var(--rule); }
+  @media (max-width: 46rem) {
+    .pane + .pane { border-left: 0; border-top: 1px solid var(--rule); }
+  }
+
+  .eyebrow {
+    font-size: .68rem;
+    font-weight: 600;
+    letter-spacing: .14em;
+    text-transform: uppercase;
+    color: var(--ink-60);
+    margin: 0 0 .85rem;
+  }
+
+  /* --- code ------------------------------------------------------ */
+  .code { font-family: var(--mono); font-size: .84rem; line-height: 1.75; }
+  .row { display: flex; gap: .9rem; padding: 0 .35rem; }
+  .row .n {
+    color: var(--rule);
+    text-align: right;
+    min-width: 1.6em;
+    user-select: none;
+  }
+  .row .src { white-space: pre; }
+  .row.here { background: #F2EBDB; box-shadow: inset 2px 0 0 var(--changed); }
+  .row.here .n { color: var(--changed); }
+
+  /* --- state table ----------------------------------------------- */
+  table { width: 100%; border-collapse: collapse; font-size: .82rem; }
+  th {
+    font-family: var(--sans);
+    font-size: .68rem;
+    font-weight: 600;
+    letter-spacing: .1em;
+    text-transform: uppercase;
+    color: var(--ink-60);
+    text-align: left;
+    padding: 0 .5rem .4rem 0;
+    border-bottom: 1px solid var(--rule);
+  }
+  td {
+    font-family: var(--mono);
+    padding: .48rem .5rem .48rem 0;
+    border-bottom: 1px solid #EAE8E2;
+    vertical-align: top;
+  }
+  td.detail { color: var(--ink-60); font-size: .76rem; }
+  tr.changed td:first-child { box-shadow: inset 2px 0 0 var(--changed); padding-left: .55rem; }
+  tr.changed td.val { color: var(--changed); font-weight: 600; }
+  tr.invalid td.val,
+  tr.invalid td.detail { color: var(--invalid); }
+
+  /* --- the note: prose, from a person, so it is set in serif ----- */
+  .note {
+    margin: 1.5rem 0 0;
+    padding-left: 1.15rem;
+    border-left: 2px solid var(--changed);
+    font-family: var(--serif);
+    font-size: clamp(1rem, 2vw, 1.15rem);
+    line-height: 1.5;
+    max-width: 42rem;
+  }
+
+  /* --- controls -------------------------------------------------- */
+  .controls {
+    display: flex;
+    align-items: center;
+    gap: .6rem;
+    margin-top: 1.75rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--rule);
+  }
+  button.nav {
+    font-family: var(--sans);
+    font-size: .8rem;
+    font-weight: 600;
+    letter-spacing: .02em;
+    color: var(--paper);
+    background: var(--ink);
+    border: 0;
+    padding: .55rem 1.1rem;
+    cursor: pointer;
+  }
+  button.nav:disabled { background: var(--rule); cursor: default; }
+  button.nav:focus-visible { outline: 2px solid var(--changed); outline-offset: 2px; }
+  .keys {
+    margin-left: auto;
+    font-family: var(--mono);
+    font-size: .7rem;
+    color: var(--ink-60);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .row.here, tr.changed td.val { transition: background-color .18s ease, color .18s ease; }
+  }
+</style>
+</head>
+<body>
+<main class="plate">
+  <div class="masthead">
+    <h1>{{TITLE}}</h1>
+    <span class="plate-no" id="plateNo"></span>
+  </div>
+
+  <div class="ticks" id="ticks" role="tablist" aria-label="Execution steps"></div>
+
+  <div class="panes">
+    <section class="pane">
+      <p class="eyebrow">Source</p>
+      <div class="code" id="code"></div>
+    </section>
+    <section class="pane">
+      <p class="eyebrow">State at this point</p>
+      <table>
+        <thead><tr><th>Name</th><th>Value</th><th>Note</th></tr></thead>
+        <tbody id="state"></tbody>
+      </table>
+    </section>
+  </div>
+
+  <p class="note" id="note"></p>
+
+  <div class="controls">
+    <button class="nav" id="prev">← Back</button>
+    <button class="nav" id="next">Forward →</button>
+    <span class="keys">← → · j k · home end</span>
+  </div>
+</main>
+
+<script>
+// ===================================================================
+// Fill these two. SOURCE is the code, one string, newline-separated.
+// STEPS is the trace. See references in the skill for the shape.
+// ===================================================================
+const SOURCE = `{{SOURCE}}`;
+
+const STEPS = {{STEPS}};
+
+// ===================================================================
+const lines   = SOURCE.replace(/\n$/, "").split("\n");
+const codeEl  = document.getElementById("code");
+const stateEl = document.getElementById("state");
+const noteEl  = document.getElementById("note");
+const ticksEl = document.getElementById("ticks");
+const plateNo = document.getElementById("plateNo");
+const prevBtn = document.getElementById("prev");
+const nextBtn = document.getElementById("next");
+
+let at = 0;
+
+lines.forEach((src, i) => {
+  const row = document.createElement("div");
+  row.className = "row";
+  row.dataset.line = String(i + 1);
+  row.innerHTML = `<span class="n">${i + 1}</span><span class="src"></span>`;
+  row.querySelector(".src").textContent = src || " ";
+  codeEl.appendChild(row);
+});
+
+STEPS.forEach((_, i) => {
+  const t = document.createElement("button");
+  t.className = "tick";
+  t.type = "button";
+  t.setAttribute("role", "tab");
+  t.setAttribute("aria-label", `Step ${i + 1}`);
+  t.addEventListener("click", () => go(i));
+  ticksEl.appendChild(t);
+});
+
+function go(i) {
+  at = Math.max(0, Math.min(STEPS.length - 1, i));
+  const step = STEPS[at];
+
+  codeEl.querySelectorAll(".row").forEach(r => {
+    r.classList.toggle("here", Number(r.dataset.line) === step.line);
+  });
+
+  stateEl.replaceChildren();
+  (step.state || []).forEach(cell => {
+    const tr = document.createElement("tr");
+    if (cell.changed) tr.classList.add("changed");
+    if (cell.invalid) tr.classList.add("invalid");
+    const name = document.createElement("td");
+    name.textContent = cell.name;
+    const val = document.createElement("td");
+    val.className = "val";
+    val.textContent = cell.value;
+    const det = document.createElement("td");
+    det.className = "detail";
+    det.textContent = cell.detail || "";
+    tr.append(name, val, det);
+    stateEl.appendChild(tr);
+  });
+
+  noteEl.textContent = step.note || "";
+  plateNo.textContent = `Step ${at + 1} / ${STEPS.length}`;
+
+  ticksEl.querySelectorAll(".tick").forEach((t, i2) => {
+    t.classList.toggle("done", i2 < at);
+    if (i2 === at) t.setAttribute("aria-current", "step");
+    else t.removeAttribute("aria-current");
+  });
+
+  prevBtn.disabled = at === 0;
+  nextBtn.disabled = at === STEPS.length - 1;
+}
+
+prevBtn.addEventListener("click", () => go(at - 1));
+nextBtn.addEventListener("click", () => go(at + 1));
+
+document.addEventListener("keydown", e => {
+  const k = e.key;
+  if (k === "ArrowRight" || k === "j") { go(at + 1); e.preventDefault(); }
+  else if (k === "ArrowLeft" || k === "k") { go(at - 1); e.preventDefault(); }
+  else if (k === "Home") { go(0); e.preventDefault(); }
+  else if (k === "End") { go(STEPS.length - 1); e.preventDefault(); }
+});
+
+go(0);
+</script>
+</body>
+</html>
