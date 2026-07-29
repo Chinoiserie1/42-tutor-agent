@@ -1,6 +1,6 @@
 ---
 name: building-neighbor-cases
-description: Builds a small compilable C, C++ or Rust program that exercises the same mechanism as the student's problem but in a different domain, written to sandbox/ and run with sanitizers so the machine demonstrates the concept instead of the tutor asserting it. Use at hint level 3, whenever the student has attempted a diagnostic question and a diagram and still holds the wrong model. Also use when a misconception is best refuted by output rather than argument.
+description: Builds a small runnable C, C++, Rust or Python program that exercises the same mechanism as the student's problem but in a different domain, written to sandbox/ and run with sanitizers or Python's development mode so the machine demonstrates the concept instead of the tutor asserting it. Use at hint level 3, whenever the student has attempted a diagnostic question and a diagram and still holds the wrong model. Also use when a misconception is best refuted by output rather than argument.
 ---
 
 # Building neighbour cases
@@ -32,12 +32,28 @@ much less.
 ## Where files go
 
 Everything under `sandbox/`, named for the mechanism, not the student's bug:
-`sandbox/dangling_ref.rs`, `sandbox/frame_lifetime.c`. A write anywhere else is
-blocked by policy.
+`sandbox/dangling_ref.rs`, `sandbox/frame_lifetime.c`, `sandbox/aliasing.py`. A
+write anywhere else is blocked by policy.
 
-## Build commands
+## Standard library only
 
-Always with sanitizers and warnings. Silent undefined behaviour teaches nothing.
+A neighbour case must run on a clean install of the toolchain, with no
+dependency to fetch. This is a hard rule, not a preference:
+
+- Installing into the student's environment is a side effect they did not ask
+  for, and the guard hook blocks it.
+- A missing dependency turns a teaching moment into a setup problem.
+- Reaching for a library moves the conversation away from the core model, which
+  is exactly where the misconception lives.
+
+No `pip install`, no `cargo add`, no `#include` of anything you have to fetch.
+If you cannot demonstrate the mechanism with what ships with the language, the
+mechanism is not the one the student is stuck on.
+
+## Build and run commands
+
+Always with the strongest instrumentation available. A silent wrong answer
+teaches nothing.
 
 ```bash
 # C — undefined behaviour becomes visible
@@ -50,11 +66,24 @@ g++ -std=c++20 -Wall -Wextra -g -fsanitize=address,undefined \
 
 # Rust — single file, no manifest needed
 rustc --edition 2021 sandbox/x.rs -o sandbox/x && ./sandbox/x
+
+# Python — development mode, and warnings promoted to errors
+python3 -X dev -W error sandbox/x.py
 ```
+
+Always pass `-o sandbox/...` explicitly. A compiler with no `-o` drops `a.out`
+into whatever directory the student launched from, which is theirs; the guard
+hook refuses that rather than littering their tree.
 
 If a sanitizer is unavailable, say so and fall back to `-fsanitize=undefined`
 alone, or to Valgrind. Do not silently drop the instrumentation — the student
 should know they are seeing a weaker demonstration.
+
+Python has no sanitizer and needs none: there is no undefined behaviour to
+surface. `-X dev` and `-W error` are a weaker tool doing a different job —
+turning quiet warnings into failures — so do not describe them as the
+equivalent. Python's real instruments are `id()` for identity, `dis` for what a
+line actually compiles to, and a call constructed on purpose to fail.
 
 ## Per-language notes
 
@@ -75,6 +104,42 @@ is the artefact. Show the error, then `rustc --explain E0502` and let the
 student read it. Before proposing any annotation, ask what would go wrong at
 runtime if the compiler had accepted it — nine times out of ten the student
 finds a real bug, and the borrow checker stops being arbitrary.
+
+**Python.** The hard case is the opposite of C's: the program usually runs and
+prints something plausible, so there is no crash to point at. Two consequences.
+
+First, the prediction step carries more weight here than anywhere else. In C the
+sanitizer refutes the student whether or not they committed to an answer; in
+Python the output is just a number, and it only refutes a prediction that was
+actually made. Do not run the file before you have an answer from them.
+
+Second, print the *evidence*, not the conclusion. `print(xs)` shows a result;
+`print(id(xs))` before and after shows whether it is the same object, which is
+the thing under dispute. For aliasing and copying, printing identity is the
+demonstration. For late binding, printing inside the closure at call time is.
+
+Two neighbour cases worth having ready, because they refute a whole family of
+beliefs in a few lines:
+
+```python
+# identity is not equality, and neither is guaranteed by the language
+a = 256; b = 256; print(a is b)
+a = 257; b = 257; print(a is b)
+```
+
+```python
+# the default is one object, made once, at definition
+def log(entry, seen=[]):
+    seen.append(entry)
+    return seen
+
+print(log("a"))
+print(log("b"))
+print(log.__defaults__)
+```
+
+Neither has a crash, a compiler error or a sanitizer trace. Both are decisive
+anyway, because the output contradicts a prediction the student made out loud.
 
 ## What not to do
 

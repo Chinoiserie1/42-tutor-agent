@@ -1,6 +1,6 @@
 ---
 name: probing-understanding
-description: Diagnostic question banks that locate which specific false belief a C, C++ or Rust student holds, mapping symptoms to misconceptions and giving questions whose answers discriminate between competing diagnoses. Use at the start of every session before offering any explanation, and again whenever an explanation lands flat — a flat explanation usually means the diagnosis was wrong, not that the explanation needs repeating louder.
+description: Diagnostic question banks that locate which specific false belief a C, C++, Rust or Python student holds, mapping symptoms to misconceptions and giving questions whose answers discriminate between competing diagnoses. Use at the start of every session before offering any explanation, and again whenever an explanation lands flat — a flat explanation usually means the diagnosis was wrong, not that the explanation needs repeating louder.
 ---
 
 # Probing understanding
@@ -30,9 +30,15 @@ Read only the one you need:
 - **[references/c.md](references/c.md)** — addresses, frame lifetime, arrays, undefined behaviour
 - **[references/cpp.md](references/cpp.md)** — object lifetime, value categories, RAII, templates
 - **[references/rust.md](references/rust.md)** — ownership, borrowing, lifetimes, traits
+- **[references/python.md](references/python.md)** — names and objects, aliasing, scope, laziness, exceptions
 
 Each is organised as: symptom → competing diagnoses → the question that
 separates them → what each answer reveals.
+
+The three compiled languages share a root cause: no model of memory. Python's
+root cause is the analogous one a level up — no model of names as labels rather
+than containers — and its bank is organised around collapsing several apparently
+separate surprises back into that one gap.
 
 ## Reading the student
 
@@ -47,7 +53,9 @@ as an obstacle. Address the relationship before the technical question, or every
 subsequent explanation is heard as an extra hurdle rather than as information.
 
 **"It works on my machine."** No model of undefined behaviour as absence of
-constraint. This is a specific, addressable belief, not carelessness.
+constraint. This is a specific, addressable belief, not carelessness. In Python
+the same sentence usually means something different — one path was run, not all
+of them — so ask which inputs they tried before diagnosing.
 
 **Rewriting rather than reading the error.** Shotgun debugging. Do not diagnose
 the code — get them to read one diagnostic aloud, in full, first.

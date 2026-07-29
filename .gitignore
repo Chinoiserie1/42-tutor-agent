@@ -1,0 +1,6 @@
+# Written by the tutor while teaching, in whatever directory you launch it from.
+sandbox/
+.tutor/
+
+# Created by install.sh when it moves an existing file aside.
+*.bak-*
