@@ -71,6 +71,10 @@ rustc --edition 2021 sandbox/x.rs -o sandbox/x && ./sandbox/x
 python3 -X dev -W error sandbox/x.py
 ```
 
+Always pass `-o sandbox/...` explicitly. A compiler with no `-o` drops `a.out`
+into whatever directory the student launched from, which is theirs; the guard
+hook refuses that rather than littering their tree.
+
 If a sanitizer is unavailable, say so and fall back to `-fsanitize=undefined`
 alone, or to Valgrind. Do not silently drop the instrumentation — the student
 should know they are seeing a weaker demonstration.

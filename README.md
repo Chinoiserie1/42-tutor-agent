@@ -58,12 +58,17 @@ exact: the payload carries one path, and anything outside `sandbox/`, `.tutor/`
 and the agent's memory directory is refused. For `Bash` it is a heuristic — a
 shell command can write a file in more ways than any script can enumerate — so
 it blocks redirections, file-mutating commands, in-place editors, nested shells,
-`git` mutations and package installs whose targets fall outside those roots,
-while leaving compiling and running inside `sandbox/` alone.
+`git` mutations, package installs and compiler output paths that fall outside
+those roots, while leaving compiling and running inside `sandbox/` alone. It
+looks inside command substitutions and skips heredoc bodies, so a neighbour case
+containing `1 >> 2` is not mistaken for a redirection.
 
 Treat the `Bash` layer as defence in depth against a tutor drifting helpful
 under pressure, which is the actual failure mode, and not as a sandbox against
-an adversary. `./tests/test-guard.sh` covers 69 cases across both layers and is
+an adversary. Two limits are worth knowing rather than pretending away: a script
+already in `sandbox/` can write anywhere once it runs, and a tool with its own
+output syntax inside its program text — `awk '{print > "f"}'` — is opaque to a
+tokeniser. `./tests/test-guard.sh` covers 101 cases across both layers and is
 run automatically by `install.sh`.
 
 This is the reason the project is not packaged as a Claude Code plugin: plugin
@@ -114,7 +119,7 @@ language and captions which convention a drawing uses.
 ```
 agents/code-tutor.md              system prompt, hint ladder, memory policy
 hooks/guard-student-files.sh      the enforced floor
-tests/test-guard.sh               69 cases the floor must hold against
+tests/test-guard.sh               101 cases the floor must hold against
 skills/
   diagramming-concepts/           format routing, SVG conventions, stepper template
     references/memory-diagrams.md   C, C++, Rust: boxes are memory

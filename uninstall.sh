@@ -53,5 +53,22 @@ elif [ -d "$MEMORY" ]; then
   echo "Re-run with --purge-memory to delete it too."
 fi
 
+# If install.sh moved something of yours aside, say where it went. Restoring is
+# manual on purpose: this script cannot tell which backup you actually want.
+backups=()
+for candidate in "$DEST"/agents/code-tutor.md.bak-* \
+                 "$DEST"/hooks/guard-student-files.sh.bak-* \
+                 "$DEST"/skills/*.bak-*; do
+  [ -e "$candidate" ] && backups+=("$candidate")
+done
+if [ "${#backups[@]}" -gt 0 ]; then
+  echo ""
+  echo "install.sh had moved these aside; they are still here:"
+  for candidate in "${backups[@]}"; do
+    echo "  ${candidate#"$DEST"/}"
+  done
+  echo "Rename one back to restore what you had before code-tutor."
+fi
+
 echo ""
 echo "Done. sandbox/ and .tutor/ directories in your projects are untouched."

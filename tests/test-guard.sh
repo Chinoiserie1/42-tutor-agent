@@ -118,6 +118,53 @@ allow_bash "cp inside sandbox"      '"cp sandbox/a.c sandbox/b.c"'
 allow_bash "mkdir inside sandbox"   '"mkdir -p sandbox/deep"'
 
 echo
+echo "Bash — redirect parsing"
+allow_bash "append with no space, sandbox"  '"echo x >>sandbox/out.txt"'
+allow_bash "stderr append, sandbox"         '"./sandbox/x 2>>sandbox/log"'
+allow_bash "numbered fd, sandbox"           '"./sandbox/x 1>sandbox/out.txt"'
+block_bash "append with no space, source"   '"echo x >>src/main.c"'
+block_bash "stderr append, source"          '"./sandbox/x 2>>src/log"'
+allow_bash "redirect glyph inside quotes"   '"echo \"a > b\""'
+block_bash "quoted glyph then real redirect" '"echo \"a > b\" > src/main.c"'
+
+echo
+echo "Bash — command substitution"
+block_bash "backtick rm"        '"echo `rm src/main.c`"'
+block_bash "backtick cp"        '"X=`cp src/main.c /tmp/y`"'
+block_bash "dollar-paren rm"    '"echo $(rm src/main.c)"'
+allow_bash "backtick read-only" '"echo `ls src`"'
+
+echo
+echo "Bash — compiler output paths"
+allow_bash "gcc -o inside sandbox"    '"gcc sandbox/x.c -o sandbox/x"'
+allow_bash "clang -o inside sandbox"  '"clang -g sandbox/x.c -o sandbox/x"'
+allow_bash "syntax-only check"        '"gcc -fsyntax-only sandbox/x.c"'
+block_bash "gcc -o into source tree"  '"gcc sandbox/x.c -o src/main"'
+block_bash "gcc -o attached form"     '"gcc sandbox/x.c -osrc/main"'
+block_bash "rustc -o into source"     '"rustc sandbox/x.rs -o src/prog"'
+block_bash "rustc --out-dir"          '"rustc sandbox/x.rs --out-dir src"'
+block_bash "implicit a.out in cwd"    '"gcc sandbox/x.c && ./a.out"'
+
+echo
+echo "Bash — heredocs"
+allow_bash "heredoc body with a shift" '"cat > sandbox/d.c <<EOF\nint x = 1 >> 2;\nEOF"'
+allow_bash "heredoc body naming rm"    '"cat > sandbox/notes.txt <<EOF\nrm -rf src\nEOF"'
+block_bash "heredoc into source"       '"cat > src/main.c <<EOF\nint main(){}\nEOF"'
+block_bash "heredoc-fed interpreter"   '"python3 <<EOF\nopen(\"src/main.c\", \"w\").write(\"x\")\nEOF"'
+
+echo
+echo "Bash — indirect ways to reach the source tree"
+block_bash "ex editor"            '"ex -s src/main.c"'
+block_bash "busybox nested shell" '"busybox sh -c \"rm src/x\""'
+block_bash "busybox applet"       '"busybox rm src/main.c"'
+block_bash "find -delete"         '"find src -name *.c -delete"'
+block_bash "find -exec"           '"find src -name *.c -exec rm {} ;"'
+block_bash "xargs rm"             '"ls src | xargs rm"'
+block_bash "path containing ="    '"rm src/a=b.c"'
+allow_bash "read-only find"       '"find src -name *.c"'
+allow_bash "xargs read-only"      '"ls src | xargs echo"'
+
+echo
 echo "Bash — things a tutor should never do"
 block_bash "nested shell"        '"bash -c \"echo hi > src/main.c\""'
 block_bash "sh -c"               '"sh -c ls"'

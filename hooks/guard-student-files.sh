@@ -17,6 +17,13 @@
 #                 moves, deletes or installs outside the allowed roots is
 #                 blocked.
 #
+#                 Known limits, none of them closable at this level: a script
+#                 already inside sandbox/ can write wherever it likes when run,
+#                 and a program passed to a tool with its own output syntax —
+#                 awk's `print > "file"` is the clean example — is opaque to a
+#                 tokeniser. Both are the reason this layer is described as
+#                 defence in depth rather than as containment.
+#
 # Exit 0 = allow. Exit 2 = block, and stderr is fed back to the agent.
 #
 # Parses JSON with node rather than jq: Claude Code already requires Node, so
@@ -203,6 +210,7 @@ DENY_COMMANDS=(
   "nano::interactive editor"
   "emacs::interactive editor"
   "ed::interactive editor"
+  "ex::interactive editor"
   "pico::interactive editor"
   "dd::writes raw blocks"
   "crontab::modifies scheduled jobs"
@@ -238,6 +246,28 @@ declare -a PKG_RULES=(
 # Interpreters that take a program on the command line.
 INLINE_INTERPRETERS='python python2 python3 node nodejs perl ruby php deno bun'
 
+# Compilers, whose output path is an argument rather than a redirection. A
+# compiler with no `-o` writes a.out — or x.o under -c — into the current
+# directory, which is the student's, so an explicit target is required.
+# Kept to the languages this tutor teaches. A compiler for a language it does
+# not teach is not worth the false positives — `go run`, for one, writes to a
+# temporary directory and needs no `-o`.
+COMPILERS='gcc g++ cc c++ clang clang++ rustc tcc'
+
+# Compiler flags that produce no file: no output path is needed with them.
+# Note that `-v` is not one of them — it makes gcc verbose, not inert.
+COMPILER_NO_OUTPUT='-E -fsyntax-only --version --help --explain'
+
+# Source extensions, used only to tell "compiling something" from "asking the
+# compiler a question".
+SOURCE_RE='\.(c|cc|cpp|cxx|C|rs|s|S|m|mm)$'
+
+# Multiplexers that hide the real command one token further along.
+MULTIPLEXERS='busybox toybox'
+
+# Guards against a crafted `busybox busybox busybox ...` chain.
+REDISPATCH_DEPTH=0
+
 # Tokens that betray write intent inside an inline program.
 INLINE_WRITE_RE='open[[:space:]]*\(|write_text|write_bytes|writeFile|appendFile|createWriteStream|shutil\.|os\.(remove|rename|rmdir|mkdir|makedirs|unlink|replace)|\.write[[:space:]]*\(|fs\.[a-zA-Z]|File\.(write|open)|IO\.write'
 
@@ -250,29 +280,90 @@ in_list() {
   return 1
 }
 
+trim() {
+  local s=$1
+  s=${s#"${s%%[![:space:]]*}"}
+  s=${s%"${s##*[![:space:]]}"}
+  printf '%s' "$s"
+}
+
+# A heredoc body is data, not commands. Left in, C source containing `1 >> 2`
+# reads as a redirection and a neighbour case is refused for no reason. The
+# command line introducing the heredoc is kept, so its redirection target is
+# still checked; only the body between the introducer and the delimiter goes.
+#
+# An unterminated heredoc swallows the rest of the command, which is what a
+# real shell does with it too.
+strip_heredoc_bodies() {
+  local line delim="" word rest
+  while IFS= read -r line; do
+    if [ -n "$delim" ]; then
+      [ "$(trim "$line")" = "$delim" ] && delim=""
+      continue
+    fi
+    printf '%s\n' "$line"
+    case "$line" in
+      *'<<'*)
+        rest=${line#*<<}
+        case "$rest" in '<'*) continue ;; esac   # <<< is a here-string
+        rest=${rest#-}                           # <<- indents the body
+        read -r word _ <<<"$rest"
+        word=${word//[\"\'\\]/}
+        word=${word%%[\;\&\|\)]*}
+        [ -n "$word" ] && delim=$word
+        ;;
+    esac
+  done
+}
+
 check_bash_command() {
   local cmd=$1 seg flat
 
   # Kept whole for checks that must see across segment boundaries, such as an
-  # inline program whose parentheses would otherwise split it up.
+  # inline program whose parentheses would otherwise split it up. Heredoc
+  # bodies stay in here: a program fed to an interpreter on stdin is a program,
+  # even though it is not a command.
   FULL_COMMAND=$cmd
 
   # `>|` is a clobbering redirect. Normalise it to `>` before splitting, or the
   # `|` would split the segment and separate the operator from its target.
   flat=${cmd//>|/>}
+  flat=$(printf '%s\n' "$flat" | strip_heredoc_bodies)
 
-  # Segments: split on ; | & ( ) and newlines. `&&` and `||` split twice,
+  # Segments: split on ; | & ` ( ) and newlines. Backticks matter as much as
+  # the parentheses do — without them `echo \`rm src/main.c\`` reads as a
+  # single `echo` and the `rm` is never examined. `&&` and `||` split twice,
   # which only produces an empty segment, and empty segments are skipped.
   while IFS= read -r seg; do
     [ -z "${seg//[[:space:]]/}" ] && continue
     check_segment "$seg"
-  done < <(printf '%s\n' "$flat" | tr '&|;()' '\n\n\n\n\n')
+  done < <(printf '%s\n' "$flat" | tr '&|;()`' '\n\n\n\n\n\n')
+}
+
+# Tracks single and double quoting across a segment's tokens, so that a
+# redirection glyph inside a string literal is read as text rather than as an
+# operator. Returns the quote left open at the end of the token, if any.
+quote_state_after() {
+  local q=$1 s=$2 c i n=${#2}
+  for ((i = 0; i < n; i++)); do
+    c=${s:i:1}
+    if [ "$c" = '\' ] && [ "$q" != "'" ]; then
+      i=$((i + 1))
+      continue
+    fi
+    if [ -z "$q" ]; then
+      case "$c" in '"'|"'") q=$c ;; esac
+    elif [ "$c" = "$q" ]; then
+      q=""
+    fi
+  done
+  printf '%s' "$q"
 }
 
 check_segment() {
   local seg=$1
   local -a toks=()
-  local t argv0 base i
+  local t argv0 base i q=""
 
   # shellcheck disable=SC2206
   read -ra toks <<<"$seg"
@@ -281,16 +372,22 @@ check_segment() {
   # --- redirection targets, wherever they appear in the segment ----------
   for ((i = 0; i < ${#toks[@]}; i++)); do
     t=${toks[i]}
-    case "$t" in
-      # `> file`, `>> file`, `>| file` with a space
-      '>'|'>>'|'>|'|[0-9]'>'|[0-9]'>>'|'&>'|'&>>')
-        check_redirect_target "${toks[i + 1]:-}"
-        ;;
-      # `>file`, `>>file`, `2>file`
-      '>'*|'>>'*|[0-9]'>'*|'&>'*)
-        check_redirect_target "${t#*>}"
-        ;;
-    esac
+    # Inside a string literal a `>` is a character, not an operator.
+    if [ -z "$q" ]; then
+      case "$t" in
+        # `> file`, `>> file`, `>| file` with a space
+        '>'|'>>'|'>|'|[0-9]'>'|[0-9]'>>'|'&>'|'&>>')
+          check_redirect_target "${toks[i + 1]:-}"
+          ;;
+        # `>file`, `>>file`, `2>file`. Strip through the *last* `>`, or the
+        # second one of `>>file` survives into the target and an append into
+        # an allowed root is refused.
+        '>'*|'>>'*|[0-9]'>'*|'&>'*)
+          check_redirect_target "${t##*>}"
+          ;;
+      esac
+    fi
+    q=$(quote_state_after "$q" "$t")
   done
 
   # --- find argv[0], skipping env assignments and transparent wrappers ---
@@ -320,6 +417,17 @@ check_redirect_target() {
   refuse_command "redirects output to $(normalise "$target")"
 }
 
+# Same rule as a redirection target, different wording: a compiler's output
+# path is an argument, and saying "redirects" about it would misdescribe it.
+check_output_target() {
+  local what=$1 target
+  target=$(strip_quotes "${2:-}")
+  [ -z "$target" ] && return 0
+  is_null_sink "$target" && return 0
+  is_allowed_path "$target" && return 0
+  refuse_command "$what writes to $(normalise "$target")"
+}
+
 check_argv0() {
   local base=$1 start=$2
   shift 2
@@ -331,6 +439,45 @@ check_argv0() {
     reason=${rule#*::}
     [ "$base" = "$name" ] && refuse_command "\`$base\` — $reason"
   done
+
+  # `busybox rm src/main.c` is `rm src/main.c`. Re-enter on the applet name so
+  # every check below sees the real command.
+  if in_list "$base" "$MULTIPLEXERS" && [ "$REDISPATCH_DEPTH" -lt 2 ]; then
+    for ((i = start + 1; i < ${#toks[@]}; i++)); do
+      sub=$(strip_quotes "${toks[i]}")
+      case "$sub" in -*) continue ;; esac
+      REDISPATCH_DEPTH=$((REDISPATCH_DEPTH + 1))
+      check_argv0 "${sub##*/}" "$i" "${toks[@]}"
+      REDISPATCH_DEPTH=$((REDISPATCH_DEPTH - 1))
+      return 0
+    done
+  fi
+
+  # xargs builds its arguments from stdin, so the targets are not in the
+  # command at all. Judge it by the command it will run: if that command is one
+  # whose paths we would otherwise have checked, there is nothing to check
+  # against and the safe answer is no.
+  if [ "$base" = xargs ]; then
+    for ((i = start + 1; i < ${#toks[@]}; i++)); do
+      sub=$(strip_quotes "${toks[i]}")
+      case "$sub" in -*) continue ;; esac
+      sub=${sub##*/}
+      if in_list "$sub" "$PATH_CHECKED_COMMANDS"; then
+        refuse_command "\`xargs $sub\` takes its targets from stdin, which this guard cannot read"
+      fi
+      break
+    done
+  fi
+
+  # find can mutate through its own actions, without a second command.
+  if [ "$base" = find ]; then
+    for ((i = start + 1; i < ${#toks[@]}; i++)); do
+      case "$(strip_quotes "${toks[i]}")" in
+        -delete|-exec|-execdir|-ok|-okdir|-fprintf|-fls|-fprint)
+          refuse_command "\`find\` acting on what it matches rather than only listing it" ;;
+      esac
+    done
+  fi
 
   # Package managers, judged by their subcommand.
   for rule in "${PKG_RULES[@]}"; do
@@ -398,11 +545,46 @@ check_argv0() {
     done
   fi
 
-  # An inline program can write anything; scan it for write intent.
+  # A compiler's output path is an argument, not a redirection, so nothing
+  # above sees it. With no `-o` at all the output lands in the current
+  # directory as a.out — the student's directory — so an explicit target under
+  # an allowed root is required whenever something is actually being compiled.
+  if in_list "$base" "$COMPILERS"; then
+    local has_output=0 has_source=0 writes=1
+    for ((i = start + 1; i < ${#toks[@]}; i++)); do
+      t=$(strip_quotes "${toks[i]}")
+      in_list "$t" "$COMPILER_NO_OUTPUT" && writes=0
+      case "$t" in
+        -o|--output|--out-dir)
+          has_output=1
+          check_output_target "\`$base $t\`" "${toks[i + 1]:-}"
+          ;;
+        --output=*|--out-dir=*)
+          has_output=1
+          check_output_target "\`$base ${t%%=*}\`" "${t#*=}"
+          ;;
+        -o?*)
+          has_output=1
+          check_output_target "\`$base -o\`" "${t#-o}"
+          ;;
+        -*) ;;
+        *)
+          printf '%s' "$t" | grep -qE "$SOURCE_RE" && has_source=1
+          ;;
+      esac
+    done
+    if [ "$writes" -eq 1 ] && [ "$has_source" -eq 1 ] && [ "$has_output" -eq 0 ]; then
+      refuse_command "\`$base\` with no \`-o\`, which writes its output into the student's directory; compile with \`-o sandbox/...\` instead"
+    fi
+  fi
+
+  # An inline program can write anything; scan it for write intent. The program
+  # reaches the interpreter either as a `-c` argument or on stdin as a heredoc,
+  # and both need the same scan.
   if in_list "$base" "$INLINE_INTERPRETERS"; then
     for ((i = start + 1; i < ${#toks[@]}; i++)); do
       case "$(strip_quotes "${toks[i]}")" in
-        -c|-e|--eval|--exec)
+        -c|-e|--eval|--exec|'<<'*)
           # Scan the whole command, not this segment: the inline program's own
           # parentheses have already split it across several segments.
           if printf '%s' "$FULL_COMMAND" | grep -qE "$INLINE_WRITE_RE"; then
@@ -432,9 +614,10 @@ check_path_arguments() {
   for ((i = start + 1; i < ${#toks[@]}; i++)); do
     t=$(strip_quotes "${toks[i]}")
     [ -z "$t" ] && continue
+    # `--flag=value` is already covered by the flag case; a bare `a=b` is a
+    # filename, and skipping it let `rm src/a=b.c` through.
     case "$t" in
       -*) continue ;;                       # a flag
-      *=*) continue ;;                      # a key=value argument
     esac
     is_null_sink "$t" && continue
     is_allowed_path "$t" ||
